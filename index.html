@@ -25,7 +25,7 @@ body[data-theme="arena"]{--bg:#050b09;--text:#f1eedf;--strong:#fffdf2;--muted:#9
 body[data-theme="stream"]{--bg:#0b0320;--text:#f2ecff;--muted:#a393c9;--soft:#d3bcff;--lyric:#d9ccf7;--hl:#a970ff;--a1:145 70 255;--a2:40 130 255}
 body,body[data-theme]{--accent:var(--hl)}
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
-html,body{height:100%;overflow:hidden;overscroll-behavior:none}
+html,body{width:100%;height:100%;height:100dvh;min-height:100dvh;overflow:hidden;overscroll-behavior:none}
 body{font:500 15px/1.4 var(--font);background:var(--bg);color:var(--text);-webkit-font-smoothing:antialiased;-webkit-user-select:none;user-select:none}
 button,input,textarea{font:inherit;color:inherit;background:none;border:0;outline:0}
 button{cursor:pointer}
@@ -35,14 +35,14 @@ img{display:block;object-fit:cover}
 [hidden]{display:none!important}
 svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
 svg.i.fill{fill:currentColor;stroke:none}
-#bg{position:fixed;inset:0;overflow:hidden;pointer-events:none}
+#bg{position:fixed;inset:0;width:100vw;height:100dvh;min-height:100dvh;overflow:hidden;pointer-events:none}
 #bg .grad{position:absolute;inset:-30%;background:radial-gradient(40% 35% at 30% 30%,rgb(var(--a1)/.42),transparent 70%),radial-gradient(38% 38% at 72% 68%,rgb(var(--a2)/.34),transparent 70%);animation:drift 26s ease-in-out infinite alternate}
-#bg video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .8s}
+#bg video{position:fixed;inset:0;width:100vw;height:100dvh;min-height:100dvh;object-fit:cover;opacity:0;transition:opacity .8s}
 #bg video.ready{opacity:1}
 #bg .veil{position:absolute;inset:0;background:var(--veil)}
 @keyframes drift{to{transform:translate3d(7%,5%,0) rotate(12deg) scale(1.08)}}
 .glass{background:var(--glass);-webkit-backdrop-filter:blur(26px) saturate(150%);backdrop-filter:blur(26px) saturate(150%);border:1px solid var(--line);border-top-color:var(--bevel)}
-#main{position:relative;height:100%;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:calc(var(--sat) + 22px) 18px calc(var(--sab) + 170px)}
+#main{position:relative;height:100%;height:100dvh;min-height:100dvh;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:calc(var(--sat) + 22px) 18px calc(var(--sab) + 170px)}
 #page{max-width:640px;margin:0 auto;animation:rise .35s var(--ease)}
 @keyframes rise{from{opacity:0;transform:translateY(10px)}}
 h1{font-size:28px;font-weight:800;letter-spacing:-.03em;color:var(--strong);line-height:1.15}
@@ -91,7 +91,7 @@ h2{font-size:17px;font-weight:700;letter-spacing:-.01em;margin:30px 0 10px;color
 textarea.field{height:130px;font:12px var(--mono);resize:none}
 .avatar{width:54px;height:54px;border-radius:50%;flex:none}
 .avatars{display:flex;justify-content:space-between;margin-top:12px}.avatars button{border-radius:50%;padding:2px;border:2px solid transparent}.avatars button.on{border-color:var(--hl)}.avatars img{width:40px;height:40px;border-radius:50%}
-#dockWrap{position:fixed;left:0;right:0;bottom:calc(14px + var(--sab));z-index:20;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none;transition:transform .4s var(--ease),opacity .25s}
+#dockWrap{position:fixed;left:0;right:0;bottom:calc(12px + env(safe-area-inset-bottom));z-index:20;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none;transition:transform .4s var(--ease),opacity .25s}
 body.typing #dockWrap{opacity:0;transform:translateY(160px)}
 #mini{pointer-events:auto;width:min(460px,calc(100% - 28px));display:flex;align-items:center;gap:6px;padding:7px 8px 9px;border-radius:20px;box-shadow:0 14px 34px rgba(0,0,0,.32);position:relative}
 #mini .hit{display:flex;align-items:center;gap:11px;flex:1;min-width:0;text-align:left}
@@ -162,6 +162,8 @@ body.typing #dockWrap{opacity:0;transform:translateY(160px)}
 .room-join .btn{border-radius:14px}
 .btn.primary{background:var(--strong);color:var(--bg);border-color:transparent}
 .btn:disabled{opacity:.4;cursor:default}
+/* Запуск с экрана «Домой»: на части версий iOS 100dvh короче экрана, а панелей браузера здесь нет */
+@media (display-mode:standalone){@supports (-webkit-touch-callout:none){html,body,#main,#bg,#bg video{height:100vh;min-height:100vh}}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition-duration:.01ms!important}}
 </style>
 </head>
@@ -744,11 +746,106 @@ function attach(info, startAt, token) {
     }
   });
 }
+/* ═════════════ Предзагрузка ссылки следующего трека ═════════════ */
+const PREFETCH_LEAD = 20, PREFETCH_TTL = 5 * 60 * 1000;     // ссылки потоков временные
+let prefetch = null, wrapPlan = null, prefetchRetryAt = 0;
+const freshPrefetch = id => prefetch && prefetch.id === id && Date.now() - prefetch.at < PREFETCH_TTL ? prefetch : null;
+/* Годится только то, что <audio> открывает сам: MP3 или нативный HLS в Safari */
+function playsNatively(info) {
+  if (!info.url) return false;
+  return info.protocol !== 'hls' || (/Apple/.test(navigator.vendor) && Boolean(media.canPlayType('application/vnd.apple.mpegurl')));
+}
+function directReady(id) {
+  const p = freshPrefetch(id);
+  return Boolean(!hls && p && p.info && playsNatively(p.info));
+}
+/* Новый круг в режиме перемешивания строится заранее, чтобы предзагрузить именно тот трек */
+function shuffleWrap() {
+  const key = state.current + '|' + state.queue.join(',');
+  if (!wrapPlan || wrapPlan.key !== key) {
+    const keep = state.shuffleOrder;
+    makeShuffle(state.current);
+    state.shuffleOrder.push(state.shuffleOrder.shift());
+    wrapPlan = { key, order: state.shuffleOrder };
+    state.shuffleOrder = keep;
+  }
+  return wrapPlan.order;
+}
+function upcomingId() {
+  if (state.repeat === 'one' || roomIsFollowing()) return null;
+  const order = activeOrder();
+  if (!order.length) return null;
+  const pos = order.indexOf(state.current);
+  if (pos + 1 < order.length) return order[pos + 1];
+  if (state.repeat === 'off') return null;
+  return (state.shuffle && state.queue.length > 1 ? shuffleWrap() : order)[0];
+}
+function prefetchNext() {
+  if (!state.playing || !source || !source.ready || Date.now() < prefetchRetryAt) return;
+  const length = Number.isFinite(media.duration) && media.duration > 0 ? media.duration : cur().duration;
+  if (length - media.currentTime > PREFETCH_LEAD) return;
+  const id = upcomingId();
+  if (!id || id === state.current || freshPrefetch(id)) return;
+  const entry = prefetch = { id, at: Date.now(), info: null, promise: null };
+  entry.promise = api.stream(id, []).then(info => { entry.info = info; entry.at = Date.now(); return info; });
+  entry.promise.catch(e => {
+    console.warn('Предзагрузка:', e.message);
+    if (prefetch === entry) { prefetch = null; prefetchRetryAt = Date.now() + 4000; }
+  });
+}
+/* Подставляет готовую ссылку и вызывает play() без единого await до этого момента */
+async function startDirect(id, info, token) {
+  const entry = source = { id, key: info.key, ready: false };
+  const loaded = attach(info, state.offset, token);
+  const started = media.play();
+  try {
+    await Promise.all([loaded, started]);
+    if (token !== state.token) return false;
+    entry.ready = true;
+    return true;
+  } catch (e) {
+    loaded.catch(() => {});
+    if (token !== state.token) return false;
+    if (e.name === 'NotAllowedError') { entry.ready = true; throw e; }
+    failed.push(info.key);                                   // ссылка не подошла: обычный путь
+    return openStream(id, state.offset, token);
+  }
+}
+
+/* ═════════════ Keep-alive: почти беззвучный сигнал, пока идёт воспроизведение ═════════════ */
+let keepCtx = null;
+function keepAliveStart() {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return;
+  try {
+    if (!keepCtx) {
+      if (navigator.audioSession) navigator.audioSession.type = 'playback';
+      keepCtx = new Ctx();
+      const tone = keepCtx.createOscillator(), gain = keepCtx.createGain();
+      tone.frequency.value = 30;
+      gain.gain.value = 0.0001;
+      tone.connect(gain).connect(keepCtx.destination);       // <audio> сюда не подключается
+      tone.start();
+    }
+    if (keepCtx.state !== 'running') keepCtx.resume().catch(() => {});
+  } catch (e) { console.warn('Keep-alive:', e.message); }
+}
+function keepAliveStop() {
+  if (keepCtx && keepCtx.state === 'running') keepCtx.suspend().catch(() => {});
+}
+/* iOS разрешает запустить AudioContext только из касания */
+document.addEventListener('touchend', () => { if (state.playing) keepAliveStart(); }, { passive: true });
+
 async function openStream(id, startAt, token) {
   let lastError = null;
   for (let attempt = 0; attempt < 3; attempt++) {
     let info;
-    try { info = await api.stream(id, failed); } catch (e) { throw lastError || e; }
+    try {
+      /* Если предзагрузка ещё в пути, ждём её, а не отправляем второй запрос */
+      const early = !failed.length && freshPrefetch(id);
+      if (early) { prefetch = null; info = await early.promise.catch(() => null); }
+      if (!info) info = await api.stream(id, failed);
+    } catch (e) { throw lastError || e; }
     if (token !== state.token) return false;
     unload();
     source = { id, key: info.key, ready: false };
@@ -773,12 +870,19 @@ async function play() {
   if (room) room.blockedId = null;
   if (joining) roomCatchUp(room);
   state.playing = true; state.loading = true;
+  keepAliveStart();
   syncPlayState();
   if (!joining) roomNotify();
   try {
     if (!source || source.id !== id || !source.ready) {
-      unlock();
-      if (!await openStream(id, state.offset, token)) return;
+      if (directReady(id)) {
+        const { info } = prefetch;
+        prefetch = null;
+        if (!await startDirect(id, info, token)) return;
+      } else {
+        unlock();
+        if (!await openStream(id, state.offset, token)) return;
+      }
     }
     await media.play();
     if (token !== state.token) return;
@@ -791,6 +895,7 @@ async function play() {
     const blocked = e.name === 'NotAllowedError';
     if (!blocked) unload();                                 // при блокировке автозапуска поток уже готов
     state.playing = false; state.loading = false;
+    keepAliveStop();
     syncPlayState();
     if (room) { room.failedId = id; if (blocked) room.blockedId = id; }
     toast(blocked ? (room ? 'Нажмите «Плей», чтобы включить звук комнаты' : 'Нажмите «Плей» ещё раз') : e.message);
@@ -809,7 +914,7 @@ function streamFailed(err) {
   syncPlayState();
   /* Восстановление потока не является действием пользователя: в комнату не отправляется */
   if (resume && ++errorStreak <= 3) roomQuiet(play);
-  else if (resume) toast('Воспроизведение прервалось. Нажмите «Плей», чтобы повторить');
+  else if (resume) { keepAliveStop(); toast('Воспроизведение прервалось. Нажмите «Плей», чтобы повторить'); }
 }
 function pause() {
   state.token++;
@@ -817,6 +922,7 @@ function pause() {
   if (source && !source.ready) unload();
   media.pause();
   state.playing = false; state.loading = false;
+  keepAliveStop();
   syncPlayState();
   roomNotify();
 }
@@ -825,7 +931,8 @@ function loadTrack(id, autoplay) {
   if (!library.has(id)) return;
   unlock();
   state.token++;
-  if (hls || (source && source.ready)) unload();
+  /* Если ссылка готова, <audio> не очищается: src заменится сразу в play(), аудиосессия не прерывается */
+  if (!(autoplay && directReady(id)) && (hls || (source && source.ready))) unload();
   source = null;
   failed = []; refreshed = false; errorStreak = 0;
   state.playing = false; state.loading = false;
@@ -870,7 +977,7 @@ function nextTrack(auto) {
   if (pos + 1 < order.length) id = order[pos + 1];
   else if (auto && state.repeat === 'off') { pause(); seek(0); return; }
   else {
-    if (state.shuffle && state.queue.length > 1) { makeShuffle(state.current); state.shuffleOrder.push(state.shuffleOrder.shift()); order = state.shuffleOrder; }
+    if (state.shuffle && state.queue.length > 1) { order = state.shuffleOrder = shuffleWrap(); wrapPlan = null; }
     id = order[0];
   }
   if (id === state.current) { seek(0); if (auto) { state.playing = false; play(); } return; }
@@ -895,15 +1002,21 @@ media.addEventListener('waiting', () => { if (source && source.ready && state.pl
 media.addEventListener('playing', () => { if (source && source.ready && state.playing && state.loading) { state.loading = false; syncPlayState(); } });
 media.addEventListener('pause', () => { if (source && source.ready && state.playing && !state.loading && !media.ended && media.paused) pause(); });
 media.addEventListener('play', () => { if (source && source.ready && !state.playing && !media.paused) play(); });
-media.addEventListener('timeupdate', () => tick());
+media.addEventListener('timeupdate', () => { tick(); prefetchNext(); });
 
 /* ═════════════ Экран блокировки (Media Session) ═════════════ */
 const session = 'mediaSession' in navigator ? navigator.mediaSession : null;
-if (session) {
+/* Без seekbackward/seekforward iOS показывает «Предыдущий» и «Следующий» вместо перемотки ±N секунд */
+function bindSessionActions() {
+  if (!session) return;
   const on = (name, fn) => { try { session.setActionHandler(name, fn); } catch (e) { /* действие не поддерживается */ } };
+  on('seekbackward', null); on('seekforward', null);
   on('play', play); on('pause', pause); on('previoustrack', prevTrack); on('nexttrack', () => nextTrack(false));
   on('seekto', d => seek(d.seekTime));
 }
+bindSessionActions();
+/* iOS может не учесть обработчики, заданные до начала звука, поэтому они назначаются повторно */
+media.addEventListener('playing', bindSessionActions);
 function syncSessionPosition() {
   if (!session || !session.setPositionState || !cur()) return;
   try { session.setPositionState({ duration: cur().duration, position: position(), playbackRate: 1 }); } catch (e) { /* некорректные значения */ }
